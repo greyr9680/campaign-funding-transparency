@@ -12,9 +12,13 @@
 (define-constant ERR_AUDIT_NOT_FOUND u106)
 (define-constant ERR_AUDIT_SEALED u107)
 (define-constant ERR_INVALID_REVIEWER u108)
+(define-constant ERR_CONTRACT_PAUSED u109)
 
 ;; Contract owner
 (define-constant CONTRACT_OWNER tx-sender)
+
+;; Circuit breaker state
+(define-data-var contract-paused bool false)
 
 ;; Audit status enumeration
 (define-constant AUDIT_STATUS_PENDING u0)
@@ -83,6 +87,8 @@
      (current-height block-height)
      (current-time (unwrap! (get-block-info? time current-height) (err ERR_INVALID_TIMESTAMP))))
     
+    (asserts! (not (var-get contract-paused)) (err ERR_CONTRACT_PAUSED))
+    
     ;; Validate inputs
     (asserts! (> amount u0) (err ERR_INVALID_AMOUNT))
     (asserts! (> (len campaign-id) u0) (err ERR_INVALID_AUDIT_ID))
@@ -124,6 +130,8 @@
     ((audit-record (unwrap! (map-get? audit-records { audit-id: audit-id }) (err ERR_AUDIT_NOT_FOUND)))
      (current-height block-height)
      (current-time (unwrap! (get-block-info? time current-height) (err ERR_INVALID_TIMESTAMP))))
+    
+    (asserts! (not (var-get contract-paused)) (err ERR_CONTRACT_PAUSED))
     
     ;; Check if reviewer is authorized
     (asserts! (is-authorized-reviewer tx-sender) (err ERR_UNAUTHORIZED))
@@ -178,10 +186,32 @@
   )
 )
 
+;; Pause contract operations (only contract owner)
+(define-public (pause-contract)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) (err ERR_UNAUTHORIZED))
+    (asserts! (not (var-get contract-paused)) (err ERR_INVALID_STATUS))
+    (var-set contract-paused true)
+    (ok true)
+  )
+)
+
+;; Resume contract operations (only contract owner)
+(define-public (resume-contract)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) (err ERR_UNAUTHORIZED))
+    (asserts! (var-get contract-paused) (err ERR_INVALID_STATUS))
+    (var-set contract-paused false)
+    (ok true)
+  )
+)
+
 ;; Seal audit record (final status, cannot be changed)
 (define-public (seal-audit-record (audit-id uint))
   (let 
     ((audit-record (unwrap! (map-get? audit-records { audit-id: audit-id }) (err ERR_AUDIT_NOT_FOUND))))
+    
+    (asserts! (not (var-get contract-paused)) (err ERR_CONTRACT_PAUSED))
     
     ;; Check if reviewer is authorized
     (asserts! (is-authorized-reviewer tx-sender) (err ERR_UNAUTHORIZED))
@@ -243,6 +273,11 @@
 ;; Get contract owner
 (define-read-only (get-contract-owner)
   CONTRACT_OWNER
+)
+
+;; Get contract pause status
+(define-read-only (is-contract-paused)
+  (var-get contract-paused)
 )
 
 ;; Private functions
